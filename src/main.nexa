@@ -1,0 +1,225 @@
+// random — deterministic pseudo-random numbers for NEXA, in pure NEXA.
+//
+// Every public action is prefixed with `rand_` because imported action
+// names share one global namespace in NEXA.
+//
+// Design: one global state (rand_state), seeded with rand_seed. NEXA has
+// no closures or classes, so a generator object cannot exist; a single
+// global generator is the honest shape. If you need independent streams,
+// save rand_state's value via rand_seed's return... no: seed, draw what
+// you need, and re-seed to replay a sequence exactly. The sequence is
+// fully deterministic for a given seed on every platform.
+//
+// Algorithm: the classic glibc-style LCG
+//     state = (1103515245 * state + 12345) mod 2^31
+// Period 2^31 (full period for these constants). The multiplication
+// cannot overflow Int: 1103515245 * (2^31 - 1) is about 2.37e18, well
+// under the Int limit of about 9.22e18.
+//
+// Note: 2^31 is written rand_modulus() below because the
+// literal 2147483648 currently breaks code generation (assembler
+// immediate-operand mismatch) in add/compare positions.
+//
+// NOT cryptographic. Do not use for passwords, tokens, or gambling.
+// Low bits of an LCG are weak; rand_int_range uses the whole state
+// modulo the range, which is fine for games and UI.
+
+var rand_state = 1
+
+// 2^31, computed at runtime (see header note about the literal).
+action rand_modulus() {
+    var m = 1073741824
+    return m + m
+}
+
+// Seed the generator. Any Int is accepted; it is reduced modulo 2^31.
+// Returns the normalized state. Same seed -> same sequence, always.
+// The `pin_*` lines at the top of array actions pin the element type:
+// NEXA infers an array parameter's element type from uses like
+// assignment to a typed variable, and without a pin some actions do
+// not type-check standalone. They have no runtime effect beyond a
+// length check.
+
+action rand_seed(seed) {
+    var s = (seed + 0) % rand_modulus()
+    if s < 0 {
+        s = s + rand_modulus()
+    }
+    rand_state = s
+    return rand_state
+}
+
+// Next raw value: an Int in [0, 2^31). Advances the state.
+action rand_next() {
+    rand_state = (1103515245 * rand_state + 12345) % rand_modulus()
+    return rand_state
+}
+
+// Convert an Int to the equal Float. NEXA has no Int -> Float conversion
+// builtin, so this extracts decimal digits and rebuilds the value from
+// Float digit literals. Exact for |n| <= 2^53.
+action rand_int_to_float(n) {
+    var digits = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+    var v = n + 0
+    var sign = 1.0
+    if v < 0 {
+        sign = -1.0
+        v = 0 - v
+    }
+    var result = 0.0
+    var place = 1.0
+    while v > 0 {
+        result = result + digits[v % 10] * place
+        place = place * 10.0
+        v = v / 10
+    }
+    return sign * result
+}
+
+// Random Int in the inclusive range [lo, hi]. Requires lo <= hi and a
+// range width of at most 2^31. For widths up to 2^23 the high bits of
+// the state are used (LCG low bits alternate and are visibly patterned
+// for small ranges); wider ranges use the whole state modulo the width,
+// with negligible modulo bias.
+action rand_int_range(lo, hi) {
+    var low = lo + 0
+    var high = hi + 0
+    assert(low <= high)
+    var span = high - low + 1
+    assert(span > 0)
+    assert(span <= rand_modulus())
+    if span <= 8388608 {
+        return low + (rand_next() / 256) % span
+    }
+    return low + rand_next() % span
+}
+
+// Random Float in [0.0, 1.0).
+action rand_next_float() {
+    return rand_int_to_float(rand_next()) / 2147483648.0
+}
+
+// Random Float in [lo, hi). Requires lo <= hi; lo == hi returns lo.
+action rand_float_range(lo, hi) {
+    var low = lo + 0.0
+    var high = hi + 0.0
+    assert(low <= high)
+    return low + (high - low) * rand_next_float()
+}
+
+// Random Bool. Uses the top bit of the state: the low bit of an LCG
+// simply alternates every draw.
+action rand_bool() {
+    return rand_next() >= 1073741824
+}
+
+// Shuffle an [Int] in place (Fisher-Yates) and return it. The array is
+// mutated — arrays alias in NEXA, so the caller sees the new order
+// through their own variable too.
+action rand_shuffle(xs) {
+    var pin_xs = 0  // element-type pin (see header)
+    if len(xs) > 0 {
+        pin_xs = xs[0]
+    }
+    var i = len(xs) - 1
+    while i > 0 {
+        var j = rand_int_range(0, i)
+        var tmp = xs[i] + 0
+        xs[i] = xs[j]
+        xs[j] = tmp
+        i = i - 1
+    }
+    return xs
+}
+
+// Shuffle a [Float] in place and return it. See rand_shuffle.
+action rand_shuffle_float(xs) {
+    var pin_xs = 0.0  // element-type pin (see header)
+    if len(xs) > 0 {
+        pin_xs = xs[0]
+    }
+    var i = len(xs) - 1
+    while i > 0 {
+        var j = rand_int_range(0, i)
+        var tmp = xs[i] + 0.0
+        xs[i] = xs[j]
+        xs[j] = tmp
+        i = i - 1
+    }
+    return xs
+}
+
+// Shuffle a [String] in place and return it. See rand_shuffle.
+action rand_shuffle_string(xs) {
+    var pin_xs = ""  // element-type pin (see header)
+    if len(xs) > 0 {
+        pin_xs = xs[0]
+    }
+    var i = len(xs) - 1
+    while i > 0 {
+        var j = rand_int_range(0, i)
+        var tmp = xs[i] + ""
+        xs[i] = xs[j]
+        xs[j] = tmp
+        i = i - 1
+    }
+    return xs
+}
+
+// Random element of a non-empty [Int]. Empty fails an assert.
+action rand_choice(xs) {
+    var pin_xs = 0  // element-type pin (see header)
+    if len(xs) > 0 {
+        pin_xs = xs[0]
+    }
+    assert(len(xs) > 0)
+    return xs[rand_int_range(0, len(xs) - 1)] + 0
+}
+
+// Random element of a non-empty [Float]. Empty fails an assert.
+action rand_choice_float(xs) {
+    var pin_xs = 0.0  // element-type pin (see header)
+    if len(xs) > 0 {
+        pin_xs = xs[0]
+    }
+    assert(len(xs) > 0)
+    return xs[rand_int_range(0, len(xs) - 1)] + 0.0
+}
+
+// Random element of a non-empty [String]. Empty fails an assert.
+action rand_choice_string(xs) {
+    var pin_xs = ""  // element-type pin (see header)
+    if len(xs) > 0 {
+        pin_xs = xs[0]
+    }
+    assert(len(xs) > 0)
+    return xs[rand_int_range(0, len(xs) - 1)] + ""
+}
+
+// Smoke-test the package and return true. Re-seeds to 1 at the end, so
+// calling this does not leave the generator in a surprising state
+// beyond that documented seed.
+action rand_self_check() {
+    rand_seed(42)
+    assert(rand_next() == 1250496027)
+    assert(rand_next() == 1116302264)
+    rand_seed(42)
+    var f = rand_next_float()
+    assert(f >= 0.0 and f < 1.0)
+    var r = rand_int_range(1, 6)
+    assert(r >= 1 and r <= 6)
+    var fr = rand_float_range(2.0, 3.0)
+    assert(fr >= 2.0 and fr < 3.0)
+    assert(rand_int_to_float(-42) == -42.0)
+    var xs = rand_shuffle([1, 2, 3])
+    assert(len(xs) == 3)
+    assert(len(rand_shuffle_float([1.5, 2.5])) == 2)
+    assert(len(rand_shuffle_string(["a", "b"])) == 2)
+    var c = rand_choice([10, 20])
+    assert(c == 10 or c == 20)
+    var cf = rand_choice_float([1.5])
+    assert(cf == 1.5)
+    assert(rand_choice_string(["only"]) == "only")
+    rand_seed(1)
+    return true
+}

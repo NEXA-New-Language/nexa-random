@@ -1,0 +1,91 @@
+// Tests for the random package. Run with: nexa test
+import "../src/main.nexa"
+
+assert(rand_self_check())
+
+// Deterministic sequence for seed 42 (LCG known values)
+rand_seed(42)
+assert(rand_next() == 1250496027)
+assert(rand_next() == 1116302264)
+assert(rand_next() == 1000676753)
+assert(rand_next() == 1668674806)
+assert(rand_next() == 908095735)
+
+// Re-seeding replays exactly; negative seeds normalize
+rand_seed(42)
+assert(rand_next() == 1250496027)
+rand_seed(-1)
+var a = rand_next()
+rand_seed(2147483647)
+assert(rand_next() == a)
+
+// int_to_float digit conversion
+assert(rand_int_to_float(0) == 0.0)
+assert(rand_int_to_float(7) == 7.0)
+assert(rand_int_to_float(1234567) == 1234567.0)
+assert(rand_int_to_float(0 - 2147483647 - 1) == -2147483648.0)
+
+// Ranges stay in bounds over many draws
+rand_seed(12345)
+var i = 0
+while i < 500 {
+    var r = rand_int_range(1, 6)
+    assert(r >= 1 and r <= 6)
+    var f = rand_next_float()
+    assert(f >= 0.0 and f < 1.0)
+    var g = rand_float_range(-2.5, 2.5)
+    assert(g >= -2.5 and g < 2.5)
+    i = i + 1
+}
+assert(rand_int_range(5, 5) == 5)
+assert(rand_float_range(3.0, 3.0) == 3.0)
+
+// Rough uniformity: mean of 2000 floats near 0.5, both bools appear
+rand_seed(999)
+var total = 0.0
+var trues = 0
+i = 0
+while i < 2000 {
+    total = total + rand_next_float()
+    if rand_bool() {
+        trues = trues + 1
+    }
+    i = i + 1
+}
+var mean = total / 2000.0
+assert(mean > 0.45 and mean < 0.55)
+assert(trues > 800 and trues < 1200)
+
+// Shuffle is a permutation; same seed, same shuffle
+rand_seed(7)
+var deck = rand_shuffle([1, 2, 3, 4, 5, 6, 7, 8])
+var sum = 0
+i = 0
+while i < len(deck) {
+    sum = sum + deck[i]
+    i = i + 1
+}
+assert(sum == 36)
+rand_seed(7)
+var deck2 = rand_shuffle([1, 2, 3, 4, 5, 6, 7, 8])
+i = 0
+while i < len(deck) {
+    assert(deck[i] == deck2[i])
+    i = i + 1
+}
+rand_seed(7)
+var words = rand_shuffle_string(["a", "b", "c"])
+assert(len(words) == 3)
+
+// Choice returns a member
+rand_seed(3)
+i = 0
+while i < 100 {
+    var c = rand_choice([10, 20, 30])
+    assert(c == 10 or c == 20 or c == 30)
+    i = i + 1
+}
+assert(rand_choice_string(["only"]) == "only")
+assert(rand_choice_float([2.5]) == 2.5)
+
+print("all random tests passed")
